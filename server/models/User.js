@@ -1,77 +1,65 @@
-import { query, execute } from '../config/database.js';
+import { DataTypes } from 'sequelize';
 import bcrypt from 'bcrypt';
+import sequelize from '../config/database.js';
 
-class User {
-  static async create({ name, email, password }) {
-    const hashedPassword = await bcrypt.hash(password, 10);
-    const sql = 'INSERT INTO users (name, email, password) VALUES (?, ?, ?)';
-    const result = await execute(sql, [name, email, hashedPassword]);
-    return result.insertId;
-  }
-
-  static async findByEmail(email) {
-    const sql = 'SELECT * FROM users WHERE email = ?';
-    const users = await query(sql, [email]);
-    return users[0];
-  }
-
-  static async findById(id) {
-    const sql = 'SELECT id, name, email, profile_pic_url, storage_used, created_at FROM users WHERE id = ?';
-    const users = await query(sql, [id]);
-    return users[0];
-  }
-
-  static async update(id, data) {
-    const fields = [];
-    const values = [];
-
-    if (data.name !== undefined) {
-      fields.push('name = ?');
-      values.push(data.name);
+const User = sequelize.define('User', {
+  id: {
+    type: DataTypes.INTEGER,
+    primaryKey: true,
+    autoIncrement: true
+  },
+  name: {
+    type: DataTypes.STRING(255),
+    allowNull: false
+  },
+  email: {
+    type: DataTypes.STRING(255),
+    allowNull: false,
+    unique: true,
+    validate: {
+      isEmail: true
     }
-    if (data.email !== undefined) {
-      fields.push('email = ?');
-      values.push(data.email);
+  },
+  password: {
+    type: DataTypes.STRING(255),
+    allowNull: false
+  },
+  profile_pic_url: {
+    type: DataTypes.TEXT,
+    allowNull: true
+  },
+  storage_used: {
+    type: DataTypes.BIGINT,
+    defaultValue: 0
+  }
+}, {
+  tableName: 'users',
+  timestamps: true,
+  createdAt: 'created_at',
+  updatedAt: false,
+  hooks: {
+    beforeCreate: async (user) => {
+      if (user.password) {
+        user.password = await bcrypt.hash(user.password, 10);
+      }
+    },
+    beforeUpdate: async (user) => {
+      if (user.changed('password')) {
+        user.password = await bcrypt.hash(user.password, 10);
+      }
     }
-    if (data.profile_pic_url !== undefined) {
-      fields.push('profile_pic_url = ?');
-      values.push(data.profile_pic_url);
-    }
-    if (data.storage_used !== undefined) {
-      fields.push('storage_used = ?');
-      values.push(data.storage_used);
-    }
-
-    if (fields.length === 0) return false;
-
-    values.push(id);
-    const sql = `UPDATE users SET ${fields.join(', ')} WHERE id = ?`;
-    const result = await execute(sql, values);
-    return result.affectedRows > 0;
   }
+});
 
-  static async updatePassword(id, newPassword) {
-    const hashedPassword = await bcrypt.hash(newPassword, 10);
-    const sql = 'UPDATE users SET password = ? WHERE id = ?';
-    const result = await execute(sql, [hashedPassword, id]);
-    return result.affectedRows > 0;
-  }
+// Instance methods
+User.prototype.comparePassword = async function(plainPassword) {
+  return await bcrypt.compare(plainPassword, this.password);
+};
 
-  static async delete(id) {
-    const sql = 'DELETE FROM users WHERE id = ?';
-    const result = await execute(sql, [id]);
-    return result.affectedRows > 0;
-  }
-
-  static async comparePassword(plainPassword, hashedPassword) {
-    return await bcrypt.compare(plainPassword, hashedPassword);
-  }
-
-  static async updateStorageUsed(userId, size) {
-    const sql = 'UPDATE users SET storage_used = storage_used + ? WHERE id = ?';
-    const result = await execute(sql, [size, userId]);
-    return result.affectedRows > 0;
-  }
-}
+User.prototype.toJSON = function() {
+  const values = { ...this.get() };
+  delete values.password;
+  return values;
+};
 
 export default User;

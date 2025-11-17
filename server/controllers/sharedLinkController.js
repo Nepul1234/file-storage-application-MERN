@@ -1,5 +1,7 @@
 import SharedLink from '../models/SharedLink.js';
 import File from '../models/File.js';
+import User from '../models/User.js';
+import sequelize from '../config/database.js';
 
 // Create shared link
 export const createSharedLink = async (req, res, next) => {
@@ -12,7 +14,7 @@ export const createSharedLink = async (req, res, next) => {
     }
 
     // Verify file ownership
-    const file = await File.findById(fileId);
+    const file = await File.findByPk(fileId);
     if (!file) {
       return res.status(404).json({ message: 'File not found' });
     }
@@ -22,35 +24,35 @@ export const createSharedLink = async (req, res, next) => {
     }
 
     // Calculate expiration date
-    let expiresAt = null;
+    let expires_at = null;
     if (expiresIn && expiresIn !== 'never') {
       const now = new Date();
       switch (expiresIn) {
         case '1hour':
-          expiresAt = new Date(now.getTime() + 60 * 60 * 1000);
+          expires_at = new Date(now.getTime() + 60 * 60 * 1000);
           break;
         case '1day':
-          expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+          expires_at = new Date(now.getTime() + 24 * 60 * 60 * 1000);
           break;
         case '7days':
-          expiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+          expires_at = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
           break;
         case '30days':
-          expiresAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+          expires_at = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
           break;
       }
     }
 
-    const result = await SharedLink.create({
-      fileId,
+    const sharedLink = await SharedLink.create({
+      file_id: fileId,
       password: password || null,
-      expiresAt
+      expires_at
     });
 
     res.status(201).json({
       message: 'Shared link created successfully',
-      shareToken: result.shareToken,
-      shareUrl: `${process.env.CLIENT_URL || 'http://localhost:5173'}/shared/${result.shareToken}`
+      shareToken: sharedLink.share_token,
+      shareUrl: `${process.env.CLIENT_URL || 'http://localhost:5173'}/shared/${sharedLink.share_token}`
     });
   } catch (error) {
     next(error);
@@ -61,9 +63,34 @@ export const createSharedLink = async (req, res, next) => {
 export const getUserSharedLinks = async (req, res, next) => {
   try {
     const userId = req.user.id;
-    const links = await SharedLink.findByUserId(userId);
 
-    res.json({ links });
+    // Get shared links with file details
+    const links = await SharedLink.findAll({
+      include: [{
+        model: File,
+        as: 'file',
+        attributes: ['original_name', 'size', 'mime_type', 'user_id'],
+        where: { user_id: userId },
+        required: true
+      }],
+      order: [['created_at', 'DESC']]
+    });
+
+    // Format the response
+    const formattedLinks = links.map(link => ({
+      id: link.id,
+      file_id: link.file_id,
+      share_token: link.share_token,
+      expires_at: link.expires_at,
+      download_count: link.download_count,
+      created_at: link.created_at,
+      password: link.password ? true : false,
+      original_name: link.file.original_name,
+      size: link.file.size,
+      mime_type: link.file.mime_type
+    }));
+
+    res.json({ links: formattedLinks });
   } catch (error) {
     next(error);
   }
@@ -75,14 +102,26 @@ export const getSharedFile = async (req, res, next) => {
     const { token } = req.params;
     const { password } = req.body;
 
-    const sharedLink = await SharedLink.findByToken(token);
+    // Find shared link with file and user details
+    const sharedLink = await SharedLink.findOne({
+      where: { share_token: token },
+      include: [{
+        model: File,
+        as: 'file',
+        include: [{
+          model: User,
+          as: 'user',
+          attributes: ['name']
+        }]
+      }]
+    });
 
     if (!sharedLink) {
       return res.status(404).json({ message: 'Shared link not found' });
     }
 
     // Check if expired
-    if (SharedLink.isExpired(sharedLink.expires_at)) {
+    if (sharedLink.isExpired()) {
       return res.status(410).json({ message: 'Shared link has expired' });
     }
 
@@ -95,23 +134,23 @@ export const getSharedFile = async (req, res, next) => {
         });
       }
 
-      const isValidPassword = await SharedLink.verifyPassword(password, sharedLink.password);
+      const isValidPassword = await sharedLink.verifyPassword(password);
       if (!isValidPassword) {
         return res.status(401).json({ message: 'Incorrect password' });
       }
     }
 
     // Increment download count
-    await SharedLink.incrementDownloadCount(sharedLink.id);
+    await sharedLink.increment('download_count');
 
     res.json({
       file: {
-        id: sharedLink.file_id,
-        original_name: sharedLink.original_name,
-        size: sharedLink.size,
-        mime_type: sharedLink.mime_type,
-        blob_url: sharedLink.blob_url,
-        owner_name: sharedLink.owner_name
+        id: sharedLink.file.id,
+        original_name: sharedLink.file.original_name,
+        size: sharedLink.file.size,
+        mime_type: sharedLink.file.mime_type,
+        blob_url: sharedLink.file.blob_url,
+        owner_name: sharedLink.file.user.name
       }
     });
   } catch (error) {
@@ -125,11 +164,23 @@ export const deleteSharedLink = async (req, res, next) => {
     const { id } = req.params;
     const userId = req.user.id;
 
-    const deleted = await SharedLink.delete(id, userId);
+    // Find the shared link with file to verify ownership
+    const sharedLink = await SharedLink.findOne({
+      where: { id },
+      include: [{
+        model: File,
+        as: 'file',
+        attributes: ['user_id'],
+        where: { user_id: userId },
+        required: true
+      }]
+    });
 
-    if (!deleted) {
+    if (!sharedLink) {
       return res.status(404).json({ message: 'Shared link not found' });
     }
+
+    await sharedLink.destroy();
 
     res.json({ message: 'Shared link deleted successfully' });
   } catch (error) {
@@ -144,7 +195,7 @@ export const getFileSharedLinks = async (req, res, next) => {
     const userId = req.user.id;
 
     // Verify file ownership
-    const file = await File.findById(fileId);
+    const file = await File.findByPk(fileId);
     if (!file) {
       return res.status(404).json({ message: 'File not found' });
     }
@@ -153,7 +204,9 @@ export const getFileSharedLinks = async (req, res, next) => {
       return res.status(403).json({ message: 'Unauthorized access' });
     }
 
-    const links = await SharedLink.findByFileId(fileId);
+    const links = await SharedLink.findAll({
+      where: { file_id: fileId }
+    });
 
     res.json({ links });
   } catch (error) {

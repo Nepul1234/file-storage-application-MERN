@@ -1,6 +1,6 @@
 # File Storage Application (MERN Stack)
 
-A full-stack file storage application similar to Terabox, built with React, Node.js, Express, MySQL, and Azure Blob Storage.
+A full-stack file storage application similar to Terabox, built with React, Node.js, Express, MySQL (Sequelize ORM), and Azure Blob Storage.
 
 ## Features
 
@@ -60,6 +60,7 @@ A full-stack file storage application similar to Terabox, built with React, Node
 ### Backend
 - Node.js with Express.js
 - ES6 modules
+- **Sequelize ORM** for database management
 - MySQL database
 - Azure Blob Storage
 - JWT authentication
@@ -82,21 +83,23 @@ git clone <repository-url>
 cd file-storage-application-MERN
 ```
 
-### 2. Set up the database
+### 2. Set up the MySQL database
 
-Create a MySQL database and run the schema:
+**Option A: Create database manually**
+```bash
+mysql -u root -p
+```
 
+Then in MySQL shell:
+```sql
+CREATE DATABASE file_storage_db;
+exit;
+```
+
+**Option B: Use the SQL file (optional - Sequelize will auto-create tables)**
 ```bash
 mysql -u root -p < server/database.sql
 ```
-
-Or manually create the database:
-
-```sql
-CREATE DATABASE file_storage_db;
-```
-
-Then run the SQL commands in `server/database.sql`.
 
 ### 3. Configure environment variables
 
@@ -161,6 +164,21 @@ cd client
 npm install
 ```
 
+### 5. Initialize Database with Sequelize
+
+**Option A: Auto-sync on server start (Recommended)**
+
+The database tables will be automatically created when you start the server. Sequelize will sync the models and create tables with proper relationships.
+
+**Option B: Manual initialization**
+
+```bash
+cd server
+node initDatabase.js
+```
+
+This will create all tables with proper indexes and relationships.
+
 ## Running the Application
 
 ### Development Mode
@@ -172,7 +190,10 @@ cd server
 npm run dev
 ```
 
-The server will run on `http://localhost:5000`
+The server will run on `http://localhost:5000` and automatically:
+- Connect to MySQL database
+- Sync Sequelize models (create/update tables)
+- Initialize Azure Blob Storage container
 
 #### Start the frontend
 
@@ -199,57 +220,68 @@ cd server
 npm start
 ```
 
+## Sequelize ORM Features
+
+This application uses **Sequelize ORM** for all database operations:
+
+### Benefits
+- **No raw SQL queries** - All database operations use Sequelize methods
+- **Automatic migrations** - Tables are created/updated automatically
+- **Model associations** - Relationships are defined in models
+- **Data validation** - Built-in validators for data integrity
+- **Hooks** - Automatic password hashing on user creation/update
+- **Transaction support** - ACID compliance for critical operations
+
+### Database Models
+
+#### User Model
+```javascript
+- id (INTEGER, PRIMARY KEY, AUTO_INCREMENT)
+- name (STRING)
+- email (STRING, UNIQUE)
+- password (STRING) - Auto-hashed before save
+- profile_pic_url (TEXT)
+- storage_used (BIGINT)
+- created_at (TIMESTAMP)
+```
+
+#### File Model
+```javascript
+- id (INTEGER, PRIMARY KEY, AUTO_INCREMENT)
+- user_id (INTEGER, FOREIGN KEY)
+- filename (STRING)
+- original_name (STRING)
+- size (BIGINT)
+- mime_type (STRING)
+- blob_url (TEXT)
+- is_favorite (BOOLEAN)
+- created_at (TIMESTAMP)
+```
+
+#### SharedLink Model
+```javascript
+- id (INTEGER, PRIMARY KEY, AUTO_INCREMENT)
+- file_id (INTEGER, FOREIGN KEY)
+- share_token (STRING, UNIQUE) - Auto-generated
+- password (STRING) - Auto-hashed if provided
+- expires_at (DATE)
+- download_count (INTEGER)
+- created_at (TIMESTAMP)
+```
+
+### Model Relationships
+- User **has many** Files (one-to-many)
+- File **belongs to** User (many-to-one)
+- File **has many** SharedLinks (one-to-many)
+- SharedLink **belongs to** File (many-to-one)
+- **CASCADE DELETE** - Deleting a user deletes all their files and shared links
+
 ## Azure Blob Storage Setup
 
 1. Create an Azure Storage Account
 2. Get the connection string from Azure Portal
 3. Add it to your `.env` file
 4. The application will automatically create the container if it doesn't exist
-
-## Database Schema
-
-### Users Table
-```sql
-users (
-  id INT PRIMARY KEY AUTO_INCREMENT,
-  name VARCHAR(255),
-  email VARCHAR(255) UNIQUE,
-  password VARCHAR(255),
-  profile_pic_url TEXT,
-  storage_used BIGINT DEFAULT 0,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-)
-```
-
-### Files Table
-```sql
-files (
-  id INT PRIMARY KEY AUTO_INCREMENT,
-  user_id INT,
-  filename VARCHAR(255),
-  original_name VARCHAR(255),
-  size BIGINT,
-  mime_type VARCHAR(100),
-  blob_url TEXT,
-  is_favorite BOOLEAN DEFAULT FALSE,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (user_id) REFERENCES users(id)
-)
-```
-
-### Shared Links Table
-```sql
-shared_links (
-  id INT PRIMARY KEY AUTO_INCREMENT,
-  file_id INT,
-  share_token VARCHAR(255) UNIQUE,
-  password VARCHAR(255) NULL,
-  expires_at TIMESTAMP NULL,
-  download_count INT DEFAULT 0,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (file_id) REFERENCES files(id)
-)
-```
 
 ## API Endpoints
 
@@ -304,12 +336,18 @@ file-storage-application-MERN/
 │
 ├── server/                    # Express backend
 │   ├── config/               # Configuration files
+│   │   ├── database.js       # Sequelize configuration
+│   │   └── azure.js          # Azure Blob config
 │   ├── controllers/          # Route controllers
 │   ├── middleware/           # Custom middleware
-│   ├── models/               # Database models
+│   ├── models/               # Sequelize models
+│   │   ├── User.js          # User model
+│   │   ├── File.js          # File model
+│   │   ├── SharedLink.js    # SharedLink model
+│   │   └── index.js         # Model associations
 │   ├── routes/               # API routes
-│   ├── utils/                # Utility functions
-│   ├── database.sql          # Database schema
+│   ├── database.sql          # SQL schema (optional)
+│   ├── initDatabase.js       # Database initialization script
 │   ├── server.js             # Entry point
 │   └── package.json
 │
@@ -320,6 +358,7 @@ file-storage-application-MERN/
 
 - [x] User authentication (register, login, JWT)
 - [x] Refresh tokens for persistent login
+- [x] **Sequelize ORM** for database operations
 - [x] File upload with Azure Blob Storage
 - [x] Support for all file types
 - [x] File preview (images, videos, audio, PDFs)
@@ -340,13 +379,37 @@ file-storage-application-MERN/
 
 ## Security Features
 
-- Password hashing with bcrypt
+- Password hashing with bcrypt (automatic via Sequelize hooks)
 - JWT-based authentication
 - Refresh token mechanism
 - Protected API routes
-- SQL injection prevention
+- **SQL injection prevention** (Sequelize parameterized queries)
 - File size limits
 - CORS configuration
+- **Automatic data validation** (Sequelize validators)
+
+## Troubleshooting
+
+### Database Connection Issues
+
+If you see "Connection Refused" errors:
+1. Make sure MySQL is running: `sudo systemctl start mysql`
+2. Check your database credentials in `.env`
+3. Verify the database exists: `mysql -u root -p -e "SHOW DATABASES;"`
+
+### Sequelize Sync Errors
+
+If tables aren't created:
+1. Run the init script: `node initDatabase.js`
+2. Check MySQL user permissions
+3. Enable Sequelize logging in `config/database.js` by setting `logging: console.log`
+
+### Azure Blob Storage Issues
+
+If file uploads fail:
+1. Verify your connection string is correct
+2. Check that the container name is valid (lowercase, no spaces)
+3. The application will auto-create the container on first run
 
 ## Contributing
 

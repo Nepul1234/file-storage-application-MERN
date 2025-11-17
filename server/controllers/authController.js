@@ -20,14 +20,13 @@ export const register = async (req, res, next) => {
     }
 
     // Check if user exists
-    const existingUser = await User.findByEmail(email);
+    const existingUser = await User.findOne({ where: { email } });
     if (existingUser) {
       return res.status(400).json({ message: 'Email already registered' });
     }
 
     // Create user
-    const userId = await User.create({ name, email, password });
-    const user = await User.findById(userId);
+    const user = await User.create({ name, email, password });
 
     // Generate tokens
     const accessToken = generateAccessToken(user);
@@ -35,13 +34,7 @@ export const register = async (req, res, next) => {
 
     res.status(201).json({
       message: 'User registered successfully',
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        profile_pic_url: user.profile_pic_url,
-        storage_used: user.storage_used
-      },
+      user: user.toJSON(),
       accessToken,
       refreshToken
     });
@@ -60,14 +53,18 @@ export const login = async (req, res, next) => {
       return res.status(400).json({ message: 'Email and password are required' });
     }
 
-    // Find user
-    const user = await User.findByEmail(email);
+    // Find user (need password for comparison)
+    const user = await User.findOne({
+      where: { email },
+      attributes: { include: ['password'] }
+    });
+
     if (!user) {
       return res.status(401).json({ message: 'Invalid credentials' });
     }
 
     // Verify password
-    const isValidPassword = await User.comparePassword(password, user.password);
+    const isValidPassword = await user.comparePassword(password);
     if (!isValidPassword) {
       return res.status(401).json({ message: 'Invalid credentials' });
     }
@@ -78,13 +75,7 @@ export const login = async (req, res, next) => {
 
     res.json({
       message: 'Login successful',
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        profile_pic_url: user.profile_pic_url,
-        storage_used: user.storage_used
-      },
+      user: user.toJSON(),
       accessToken,
       refreshToken
     });
@@ -107,7 +98,7 @@ export const refreshToken = async (req, res, next) => {
       return res.status(403).json({ message: 'Invalid refresh token' });
     }
 
-    const user = await User.findById(decoded.id);
+    const user = await User.findByPk(decoded.id);
     if (!user) {
       return res.status(403).json({ message: 'User not found' });
     }
@@ -125,21 +116,14 @@ export const refreshToken = async (req, res, next) => {
 // Get current user
 export const getCurrentUser = async (req, res, next) => {
   try {
-    const user = await User.findById(req.user.id);
+    const user = await User.findByPk(req.user.id);
 
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
 
     res.json({
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        profile_pic_url: user.profile_pic_url,
-        storage_used: user.storage_used,
-        created_at: user.created_at
-      }
+      user: user.toJSON()
     });
   } catch (error) {
     next(error);

@@ -1,36 +1,35 @@
-import mysql from 'mysql2';
+import { Sequelize } from 'sequelize';
 import dotenv from 'dotenv';
 
 dotenv.config();
 
-const pool = mysql.createPool({
-  host: process.env.DB_HOST || 'localhost',
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || '',
-  database: process.env.DB_NAME || 'file_storage_db',
-  waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0
-});
+const sequelize = new Sequelize(
+  process.env.DB_NAME || 'file_storage_db',
+  process.env.DB_USER || 'root',
+  process.env.DB_PASSWORD || '',
+  {
+    host: process.env.DB_HOST || 'localhost',
+    dialect: 'mysql',
+    logging: false,
+    pool: {
+      max: 10,
+      min: 0,
+      acquire: 30000,
+      idle: 10000
+    }
+  }
+);
 
-const promisePool = pool.promise();
-
-export const query = async (sql, params) => {
+// Test database connection
+const testConnection = async () => {
   try {
-    const [rows] = await promisePool.query(sql, params);
-    return rows;
+    await sequelize.authenticate();
+    console.log('✓ Database connection established successfully');
   } catch (error) {
-    throw error;
+    console.error('✗ Unable to connect to the database:', error.message);
   }
 };
 
-export const execute = async (sql, params) => {
-  try {
-    const [result] = await promisePool.execute(sql, params);
-    return result;
-  } catch (error) {
-    throw error;
-  }
-};
+testConnection();
 
-export default promisePool;
+export default sequelize;

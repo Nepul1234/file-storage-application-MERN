@@ -1,6 +1,5 @@
 import User from '../models/User.js';
 import File from '../models/File.js';
-import SharedLink from '../models/SharedLink.js';
 import { uploadToBlob, deleteFromBlob } from '../config/azure.js';
 import crypto from 'crypto';
 
@@ -8,13 +7,13 @@ import crypto from 'crypto';
 export const getProfile = async (req, res, next) => {
   try {
     const userId = req.user.id;
-    const user = await User.findById(userId);
+    const user = await User.findByPk(userId);
 
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    res.json({ user });
+    res.json({ user: user.toJSON() });
   } catch (error) {
     next(error);
   }
@@ -34,17 +33,12 @@ export const updateProfile = async (req, res, next) => {
       return res.status(400).json({ message: 'No fields to update' });
     }
 
-    const updated = await User.update(userId, updateData);
-
-    if (!updated) {
-      return res.status(400).json({ message: 'Failed to update profile' });
-    }
-
-    const user = await User.findById(userId);
+    const user = await User.findByPk(userId);
+    await user.update(updateData);
 
     res.json({
       message: 'Profile updated successfully',
-      user
+      user: user.toJSON()
     });
   } catch (error) {
     next(error);
@@ -67,7 +61,7 @@ export const uploadProfilePicture = async (req, res, next) => {
     }
 
     // Get current user to check if they have an existing profile picture
-    const user = await User.findById(userId);
+    const user = await User.findByPk(userId);
 
     // Delete old profile picture from blob if exists
     if (user.profile_pic_url) {
@@ -86,7 +80,7 @@ export const uploadProfilePicture = async (req, res, next) => {
     const blobUrl = await uploadToBlob(uniqueFilename, file.buffer, file.mimetype);
 
     // Update user
-    await User.update(userId, { profile_pic_url: blobUrl });
+    await user.update({ profile_pic_url: blobUrl });
 
     res.json({
       message: 'Profile picture uploaded successfully',
@@ -112,16 +106,20 @@ export const changePassword = async (req, res, next) => {
     }
 
     // Get user with password
-    const user = await User.findByEmail(req.user.email);
+    const user = await User.findOne({
+      where: { email: req.user.email },
+      attributes: { include: ['password'] }
+    });
 
     // Verify current password
-    const isValidPassword = await User.comparePassword(currentPassword, user.password);
+    const isValidPassword = await user.comparePassword(currentPassword);
     if (!isValidPassword) {
       return res.status(401).json({ message: 'Current password is incorrect' });
     }
 
     // Update password
-    await User.updatePassword(userId, newPassword);
+    user.password = newPassword;
+    await user.save();
 
     res.json({ message: 'Password changed successfully' });
   } catch (error) {
@@ -140,16 +138,19 @@ export const deleteAccount = async (req, res, next) => {
     }
 
     // Get user with password
-    const user = await User.findByEmail(req.user.email);
+    const user = await User.findOne({
+      where: { email: req.user.email },
+      attributes: { include: ['password'] }
+    });
 
     // Verify password
-    const isValidPassword = await User.comparePassword(password, user.password);
+    const isValidPassword = await user.comparePassword(password);
     if (!isValidPassword) {
       return res.status(401).json({ message: 'Incorrect password' });
     }
 
     // Get all user files
-    const files = await File.findByUserId(userId);
+    const files = await File.findAll({ where: { user_id: userId } });
 
     // Delete all files from blob storage
     await Promise.all(
@@ -166,8 +167,8 @@ export const deleteAccount = async (req, res, next) => {
       }
     }
 
-    // Delete user (cascades to files and shared_links)
-    await User.delete(userId);
+    // Delete user (CASCADE will handle files and shared_links)
+    await user.destroy();
 
     res.json({ message: 'Account deleted successfully' });
   } catch (error) {
